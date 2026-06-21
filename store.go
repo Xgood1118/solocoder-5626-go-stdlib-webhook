@@ -108,6 +108,12 @@ type Store struct {
 	stats       *Stats
 	dataDir     string
 	sse         *SSEBroker
+
+	dirty        bool
+	dirtyMu      sync.Mutex
+	saveQuit    chan struct{}
+	saveWg      sync.WaitGroup
+	saveRunning bool
 }
 
 type Stats struct {
@@ -137,12 +143,73 @@ func NewStore(cfg *Config, sse *SSEBroker) *Store {
 		stats: &Stats{
 			PerMinuteBuckets: make(map[string]*MinuteBucket),
 		},
-		dataDir: cfg.DataDir,
-		sse:     sse,
+		dataDir:  cfg.DataDir,
+		sse:      sse,
+		saveQuit: make(chan struct{}),
 	}
 	s.loadDurable()
 	s.loadSubscribers()
 	return s
+}
+
+func (s *Store) StartPersistence() {
+	s.dirtyMu.Lock()
+	if s.saveRunning {
+		s.dirtyMu.Unlock()
+		return
+	}
+	s.saveRunning = true
+	s.dirtyMu.Unlock()
+	s.saveWg.Add(1)
+	go s.persistenceLoop()
+}
+
+func (s *Store) StopPersistence() {
+	s.dirtyMu.Lock()
+	if !s.saveRunning {
+		s.dirtyMu.Unlock()
+		return
+	}
+	s.saveRunning = false
+	s.dirtyMu.Unlock()
+	close(s.saveQuit)
+	s.saveWg.Wait()
+	s.Flush()
+}
+
+func (s *Store) persistenceLoop() {
+	defer s.saveWg.Done()
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.saveQuit:
+			return
+		case <-ticker.C:
+			s.checkAndFlush()
+		}
+	}
+}
+
+func (s *Store) checkAndFlush() {
+	s.dirtyMu.Lock()
+	dirty := s.dirty
+	s.dirty = false
+	s.dirtyMu.Unlock()
+	if dirty {
+		s.doSaveDurable()
+	}
+}
+
+func (s *Store) markDirty() {
+	s.dirtyMu.Lock()
+	s.dirty = true
+	s.dirtyMu.Unlock()
+}
+
+func (s *Store) Flush() {
+	s.doSaveDurable()
+	s.saveSubscribers()
 }
 
 func (s *Store) loadDurable() {
@@ -162,17 +229,30 @@ func (s *Store) loadDurable() {
 	}
 }
 
-func (s *Store) saveDurable() {
+func (s *Store) doSaveDurable() {
 	s.mu.RLock()
-	var durable []*Event
+	count := 0
 	for _, e := range s.eventsList {
 		if e.Durable {
-			durable = append(durable, e)
+			count++
+		}
+	}
+	durable := make([]Event, 0, count)
+	for _, e := range s.eventsList {
+		if e.Durable {
+			durable = append(durable, *e)
 		}
 	}
 	s.mu.RUnlock()
-	data, _ := json.MarshalIndent(durable, "", "  ")
-	_ = os.WriteFile(s.dataDir+"/events.json", data, 0644)
+	data, err := json.Marshal(durable)
+	if err != nil {
+		return
+	}
+	tmpPath := s.dataDir + "/events.json.tmp"
+	if err := os.WriteFile(tmpPath, data, 0644); err != nil {
+		return
+	}
+	_ = os.Rename(tmpPath, s.dataDir+"/events.json")
 }
 
 func (s *Store) loadSubscribers() {
@@ -244,7 +324,7 @@ func (s *Store) AddEvent(e *Event) {
 	s.eventsList = append(s.eventsList, e)
 	s.mu.Unlock()
 	s.updateStats(e, true)
-	s.saveDurable()
+	s.markDirty()
 	s.publishEvent("event.created", e)
 }
 
@@ -253,8 +333,52 @@ func (s *Store) UpdateEvent(e *Event) {
 	e.UpdatedAt = time.Now()
 	s.mu.Unlock()
 	s.updateStats(e, true)
-	s.saveDurable()
+	s.markDirty()
 	s.publishEvent("event.updated", e)
+}
+
+func (s *Store) UpdateEventFn(id string, fn func(*Event)) (*Event, bool) {
+	s.mu.Lock()
+	e, ok := s.events[id]
+	if !ok {
+		s.mu.Unlock()
+		return nil, false
+	}
+	fn(e)
+	e.UpdatedAt = time.Now()
+	s.mu.Unlock()
+	s.updateStats(e, true)
+	s.markDirty()
+	s.publishEvent("event.updated", e)
+	return e, true
+}
+
+func (s *Store) TryMarkProcessing(id string) (*Event, bool) {
+	s.mu.Lock()
+	e, ok := s.events[id]
+	if !ok {
+		s.mu.Unlock()
+		return nil, false
+	}
+	if e.Status == StatusDead {
+		s.mu.Unlock()
+		return nil, false
+	}
+	if e.Status == StatusProcessing {
+		s.mu.Unlock()
+		return nil, false
+	}
+	if e.Status == StatusFailed && e.NextRetryAt != nil && time.Now().Before(*e.NextRetryAt) {
+		s.mu.Unlock()
+		return nil, false
+	}
+	e.Status = StatusProcessing
+	e.UpdatedAt = time.Now()
+	s.mu.Unlock()
+	s.updateStats(e, true)
+	s.markDirty()
+	s.publishEvent("event.updated", e)
+	return e, true
 }
 
 func (s *Store) GetEvent(id string) *Event {

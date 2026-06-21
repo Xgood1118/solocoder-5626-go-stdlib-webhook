@@ -76,15 +76,24 @@ func (d *Dispatcher) retryScheduler() {
 	}
 }
 
-func (d *Dispatcher) Enqueue(e *Event) {
-	if e.Status == StatusDead {
-		return
+func (d *Dispatcher) Enqueue(e *Event) bool {
+	evt, ok := d.store.TryMarkProcessing(e.ID)
+	if !ok {
+		return false
 	}
-	e.Status = StatusProcessing
-	d.store.UpdateEvent(e)
+
 	select {
-	case d.queue <- e:
+	case d.queue <- evt:
+		return true
 	default:
+		d.store.UpdateEventFn(e.ID, func(ev *Event) {
+			if ev.RetryCount > 0 {
+				ev.Status = StatusFailed
+			} else {
+				ev.Status = StatusReceived
+			}
+		})
+		return false
 	}
 }
 
@@ -93,15 +102,17 @@ func (d *Dispatcher) deliverEvent(e *Event) {
 
 	subs := d.store.GetSubscribersForSource(e.Source, e.EventType)
 	if len(subs) == 0 {
-		e.Status = StatusDelivered
-		now := time.Now()
-		e.DeliveredAt = &now
-		d.store.UpdateEvent(e)
+		d.store.UpdateEventFn(e.ID, func(ev *Event) {
+			ev.Status = StatusDelivered
+			now := time.Now()
+			ev.DeliveredAt = &now
+		})
 		return
 	}
 
 	allSuccess := true
 	var lastErr string
+	deliveryLog := make([]DeliveryEntry, 0, len(subs))
 
 	for _, sub := range subs {
 		if !evaluateJSONPath(e.Payload, sub.JSONPath) {
@@ -119,7 +130,7 @@ func (d *Dispatcher) deliverEvent(e *Event) {
 			Error:      errStr,
 			DurationMs: duration,
 		}
-		e.DeliveryLog = append(e.DeliveryLog, entry)
+		deliveryLog = append(deliveryLog, entry)
 
 		if !success {
 			allSuccess = false
@@ -131,29 +142,30 @@ func (d *Dispatcher) deliverEvent(e *Event) {
 		}
 	}
 
-	now := time.Now()
-	if allSuccess {
-		e.Status = StatusDelivered
-		e.DeliveredAt = &now
-		e.LastError = ""
-		e.NextRetryAt = nil
-	} else {
-		e.RetryCount++
-		e.LastError = lastErr
-		if e.RetryCount >= d.config.MaxRetries {
-			e.Status = StatusDead
-			e.FailedAt = &now
-			e.NextRetryAt = nil
+	_, _ = d.store.UpdateEventFn(e.ID, func(ev *Event) {
+		ev.DeliveryLog = append(ev.DeliveryLog, deliveryLog...)
+		now := time.Now()
+		if allSuccess {
+			ev.Status = StatusDelivered
+			ev.DeliveredAt = &now
+			ev.LastError = ""
+			ev.NextRetryAt = nil
 		} else {
-			e.Status = StatusFailed
-			e.FailedAt = &now
-			backoff := exponentialBackoff(e.RetryCount, d.config.BaseBackoffSec, d.config.MaxBackoffSec)
-			next := now.Add(backoff)
-			e.NextRetryAt = &next
+			ev.RetryCount++
+			ev.LastError = lastErr
+			if ev.RetryCount >= d.config.MaxRetries {
+				ev.Status = StatusDead
+				ev.FailedAt = &now
+				ev.NextRetryAt = nil
+			} else {
+				ev.Status = StatusFailed
+				ev.FailedAt = &now
+				backoff := exponentialBackoff(ev.RetryCount, d.config.BaseBackoffSec, d.config.MaxBackoffSec)
+				next := now.Add(backoff)
+				ev.NextRetryAt = &next
+			}
 		}
-	}
-
-	d.store.UpdateEvent(e)
+	})
 }
 
 func (d *Dispatcher) deliverToSubscriber(e *Event, sub *Subscriber) (bool, string, int, int64) {
@@ -213,15 +225,20 @@ func (d *Dispatcher) deliverToSubscriber(e *Event, sub *Subscriber) (bool, strin
 	return false, errMsg, resp.StatusCode, duration
 }
 
-func (d *Dispatcher) RetryDeadEvent(e *Event) {
-	e.RetryCount = 0
-	e.Status = StatusReceived
-	e.FailedAt = nil
-	e.DeliveredAt = nil
-	e.LastError = ""
-	e.NextRetryAt = nil
-	d.store.UpdateEvent(e)
-	d.Enqueue(e)
+func (d *Dispatcher) RetryDeadEvent(id string) bool {
+	evt, ok := d.store.UpdateEventFn(id, func(ev *Event) {
+		ev.RetryCount = 0
+		ev.Status = StatusReceived
+		ev.FailedAt = nil
+		ev.DeliveredAt = nil
+		ev.LastError = ""
+		ev.NextRetryAt = nil
+		ev.DeliveryLog = nil
+	})
+	if !ok {
+		return false
+	}
+	return d.Enqueue(evt)
 }
 
 func truncate(s string, max int) string {

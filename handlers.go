@@ -250,7 +250,7 @@ func (h *Handlers) RetryEventHandler(w http.ResponseWriter, r *http.Request) {
 		ClientIP:   getClientIP(r),
 	})
 
-	h.dispatcher.RetryDeadEvent(e)
+	h.dispatcher.RetryDeadEvent(id)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "retrying", "id": id})
 }
 
@@ -263,8 +263,9 @@ func (h *Handlers) RetryAllDeadHandler(w http.ResponseWriter, r *http.Request) {
 	events := h.store.ListEvents(0, 10000, "", "dead", "", "")
 	count := 0
 	for _, e := range events {
-		h.dispatcher.RetryDeadEvent(e)
-		count++
+		if h.dispatcher.RetryDeadEvent(e.ID) {
+			count++
+		}
 	}
 
 	user := r.Header.Get("X-User")

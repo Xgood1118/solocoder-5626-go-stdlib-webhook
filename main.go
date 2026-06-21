@@ -52,6 +52,7 @@ func main() {
 	}
 
 	dispatcher.Start()
+	store.StartPersistence()
 
 	go func() {
 		log.Printf("Webhook service starting on %s", addr)
@@ -83,8 +84,7 @@ func main() {
 	dispatcher.Stop()
 
 	log.Println("Persisting durable data...")
-	store.saveDurable()
-	store.saveSubscribers()
+	store.StopPersistence()
 
 	log.Println("Shutdown complete.")
 }
