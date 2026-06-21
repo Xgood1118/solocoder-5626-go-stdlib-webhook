@@ -1,0 +1,36 @@
+{
+  "port": 8090,
+  "data_dir": "./data",
+  "max_retries": 6,
+  "base_backoff_sec": 1,
+  "max_backoff_sec": 3600,
+  "timestamp_window_sec": 300,
+  "jwt_secret": "change-me-in-production-please-use-very-long-random-string-2024",
+  "admin_user": "admin",
+  "admin_pass": "admin123",
+  "sources": {
+    "github": {
+      "secret": "your-github-webhook-secret",
+      "sign_header": "X-Hub-Signature-256",
+      "ip_whitelist": [
+        "192.30.252.0/22",
+        "185.199.108.0/22"
+      ],
+      "durable": true,
+      "enabled": true
+    },
+    "stripe": {
+      "secret": "your-stripe-webhook-secret",
+      "sign_header": "Stripe-Signature",
+      "durable": true,
+      "enabled": true
+    },
+    "generic": {
+      "secret": "generic-secret-change-me",
+      "sign_header": "X-Signature",
+      "ip_whitelist": [],
+      "durable": false,
+      "enabled": true
+    }
+  }
+}

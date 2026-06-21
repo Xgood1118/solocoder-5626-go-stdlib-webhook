@@ -1,0 +1,5 @@
+上次 GitHub webhook 回调没验签名，被 fake event 触发了一轮部署，得治。写一个 Webhook 接收分发服务，Go 标准库 + net/http，接收外部系统事件，签名校验、持久化、重试、查询一条龙。
+
+入口 POST /webhooks/inbound/{source}，收 raw body 不让中间件先解析。HMAC-SHA256 验签名，X-Timestamp 五分钟外的请求直接拒，来源 IP 白名单可选。事件存内存，durable=true 的写文件，UUID 编号，状态机走 received → processing → delivered → failed → dead。下游订阅按 source 区分，支持 event_type/JSONPath 过滤，delivery_mode 分 at-least-once 和 at-most-once，可禁用。失败重试指数退避从 1s 到 1h 最多 6 次，超了进死信，dashboard 上可以手动重试。
+
+管理 API 全套：列事件、查详情、手动重投、管理订阅。Dashboard 用 HTML 单页，SSE 推实时事件流，带上搜索、详情、订阅管理、重试死信、每分钟事件数和成功率统计。监控暴露 /metrics（事件总数、延迟分布、队列长度）和 /health。管理 API 用 JWT 鉴权，审计日志记谁什么时候做了什么。优雅退出等队列处理完再关。

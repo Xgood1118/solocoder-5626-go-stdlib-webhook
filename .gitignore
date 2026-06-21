@@ -1,0 +1,4 @@
+*.exe
+data/
+screenshot_*.png
+snapshot_*.txt

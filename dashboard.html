@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Webhook Dashboard</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background: #0f172a; color: #e2e8f0; min-height: 100vh;
+}
+.app { max-width: 1400px; margin: 0 auto; padding: 20px; }
+header {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 16px 24px; background: #1e293b; border-radius: 12px; margin-bottom: 20px;
+}
+header h1 { font-size: 20px; color: #60a5fa; }
+header .user-info { display: flex; gap: 12px; align-items: center; }
+.stats-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px; margin-bottom: 20px;
+}
+.stat-card {
+  background: #1e293b; padding: 20px; border-radius: 12px;
+  border-left: 4px solid #3b82f6;
+}
+.stat-card.green { border-left-color: #10b981; }
+.stat-card.red { border-left-color: #ef4444; }
+.stat-card.yellow { border-left-color: #f59e0b; }
+.stat-card .label { font-size: 12px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; }
+.stat-card .value { font-size: 32px; font-weight: 700; margin-top: 8px; }
+.stat-card .sub { font-size: 12px; color: #64748b; margin-top: 4px; }
+.tabs { display: flex; gap: 4px; margin-bottom: 16px; border-bottom: 2px solid #334155; }
+.tab {
+  padding: 12px 24px; cursor: pointer; border: none; background: transparent;
+  color: #94a3b8; font-size: 14px; font-weight: 500;
+  border-bottom: 2px solid transparent; margin-bottom: -2px;
+}
+.tab.active { color: #60a5fa; border-bottom-color: #60a5fa; }
+.tab:hover { color: #e2e8f0; }
+.panel { background: #1e293b; border-radius: 12px; padding: 20px; }
+.filters { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.filters input, .filters select, .filters button {
+  padding: 8px 12px; background: #0f172a; border: 1px solid #334155;
+  border-radius: 6px; color: #e2e8f0; font-size: 13px;
+}
+.filters input:focus, .filters select:focus { outline: none; border-color: #3b82f6; }
+.filters button { cursor: pointer; background: #3b82f6; border-color: #3b82f6; color: white; }
+.filters button:hover { background: #2563eb; }
+.filters button.secondary { background: #334155; border-color: #334155; }
+.filters button.secondary:hover { background: #475569; }
+.filters button.danger { background: #dc2626; border-color: #dc2626; }
+.filters button.danger:hover { background: #b91c1c; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 12px; text-align: left; border-bottom: 1px solid #334155; }
+th { font-weight: 600; color: #94a3b8; background: #1e293b; position: sticky; top: 0; }
+tbody tr:hover { background: #334155; }
+tbody tr { cursor: pointer; }
+.badge {
+  display: inline-block; padding: 2px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; text-transform: uppercase;
+}
+.badge.received { background: #3b82f6; color: white; }
+.badge.processing { background: #f59e0b; color: #1e293b; }
+.badge.delivered { background: #10b981; color: white; }
+.badge.failed { background: #f97316; color: white; }
+.badge.dead { background: #ef4444; color: white; }
+.badge.enabled { background: #10b981; color: white; }
+.badge.disabled { background: #64748b; color: white; }
+.login-container {
+  max-width: 400px; margin: 100px auto; background: #1e293b;
+  padding: 40px; border-radius: 16px; box-shadow: 0 20px 25px rgba(0,0,0,0.3);
+}
+.login-container h2 { text-align: center; margin-bottom: 24px; color: #60a5fa; }
+.login-container input {
+  width: 100%; padding: 12px; margin-bottom: 12px;
+  background: #0f172a; border: 1px solid #334155; border-radius: 8px;
+  color: #e2e8f0; font-size: 14px;
+}
+.login-container input:focus { outline: none; border-color: #3b82f6; }
+.login-container button {
+  width: 100%; padding: 12px; background: #3b82f6; border: none;
+  border-radius: 8px; color: white; font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.login-container button:hover { background: #2563eb; }
+.login-container .error {
+  color: #ef4444; text-align: center; margin-bottom: 12px; font-size: 13px;
+}
+.modal-overlay {
+  position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0,0,0,0.7); display: none; align-items: center; justify-content: center;
+  z-index: 100;
+}
+.modal-overlay.active { display: flex; }
+.modal {
+  background: #1e293b; padding: 24px; border-radius: 12px;
+  max-width: 800px; width: 90%; max-height: 80vh; overflow-y: auto;
+}
+.modal h3 { margin-bottom: 16px; color: #60a5fa; }
+.modal .detail-row {
+  display: flex; padding: 8px 0; border-bottom: 1px solid #334155; font-size: 13px;
+}
+.modal .detail-row .k { width: 160px; color: #94a3b8; flex-shrink: 0; }
+.modal .detail-row .v { color: #e2e8f0; word-break: break-all; flex: 1; }
+.modal .close-btn {
+  float: right; background: none; border: none; color: #94a3b8;
+  font-size: 24px; cursor: pointer; padding: 0; line-height: 1;
+}
+.modal .close-btn:hover { color: #e2e8f0; }
+.modal pre {
+  background: #0f172a; padding: 12px; border-radius: 6px;
+  overflow-x: auto; font-size: 12px; margin-top: 8px;
+}
+.form-group { margin-bottom: 16px; }
+.form-group label { display: block; font-size: 12px; color: #94a3b8; margin-bottom: 6px; }
+.form-group input, .form-group select, .form-group textarea {
+  width: 100%; padding: 8px 12px; background: #0f172a;
+  border: 1px solid #334155; border-radius: 6px; color: #e2e8f0; font-size: 13px;
+}
+.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.chart-container {
+  background: #1e293b; border-radius: 12px; padding: 20px; margin-bottom: 20px;
+}
+.chart-title { font-size: 14px; color: #94a3b8; margin-bottom: 12px; font-weight: 600; }
+.chart { position: relative; height: 200px; display: flex; align-items: flex-end; gap: 2px; }
+.chart-bar {
+  flex: 1; background: linear-gradient(to top, #3b82f6, #60a5fa);
+  border-radius: 2px 2px 0 0; position: relative; min-height: 4px;
+  transition: all 0.3s;
+}
+.chart-bar.success { background: linear-gradient(to top, #10b981, #34d399); }
+.chart-bar.failed { background: linear-gradient(to top, #ef4444, #f87171); }
+.chart-bar:hover { opacity: 0.8; }
+.chart-labels { display: flex; gap: 2px; margin-top: 8px; font-size: 9px; color: #64748b; }
+.chart-label { flex: 1; text-align: center; overflow: hidden; white-space: nowrap; }
+.actions { display: flex; gap: 6px; }
+.actions button {
+  padding: 4px 8px; font-size: 11px; border: none; border-radius: 4px;
+  cursor: pointer; font-weight: 500;
+}
+.btn-edit { background: #3b82f6; color: white; }
+.btn-edit:hover { background: #2563eb; }
+.btn-delete { background: #ef4444; color: white; }
+.btn-delete:hover { background: #dc2626; }
+.btn-retry { background: #f59e0b; color: #1e293b; }
+.btn-retry:hover { background: #d97706; }
+.pagination { display: flex; justify-content: center; gap: 8px; margin-top: 16px; }
+.pagination button {
+  padding: 6px 12px; background: #334155; border: none; color: #e2e8f0;
+  border-radius: 4px; cursor: pointer; font-size: 13px;
+}
+.pagination button:disabled { opacity: 0.5; cursor: not-allowed; }
+.pagination .active { background: #3b82f6; }
+.empty {
+  text-align: center; padding: 40px; color: #64748b; font-size: 14px;
+}
+.delivery-log { margin-top: 16px; }
+.delivery-log h4 { margin-bottom: 8px; color: #94a3b8; font-size: 13px; }
+.delivery-entry {
+  background: #0f172a; padding: 8px 12px; border-radius: 6px;
+  margin-bottom: 6px; font-size: 12px;
+}
+.delivery-entry.success { border-left: 3px solid #10b981; }
+.delivery-entry.failed { border-left: 3px solid #ef4444; }
+.toast {
+  position: fixed; top: 20px; right: 20px; padding: 12px 20px;
+  border-radius: 8px; z-index: 200; font-size: 14px; font-weight: 500;
+  animation: slideIn 0.3s ease-out;
+}
+.toast.success { background: #10b981; color: white; }
+.toast.error { background: #ef4444; color: white; }
+.toast.info { background: #3b82f6; color: white; }
+@keyframes slideIn {
+  from { transform: translateX(100%); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+.id-text {
+  font-family: 'Courier New', monospace; font-size: 11px;
+  color: #64748b;
+}
+.scroll-list { max-height: 500px; overflow-y: auto; }
+.live-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  background: #10b981; margin-right: 6px; animation: pulse 2s infinite;
+}
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+</style>
+</head>
+<body>
+<div id="loginView" class="app" style="display:none">
+  <div class="login-container">
+    <h2>🔐 Webhook Dashboard</h2>
+    <div class="error" id="loginError"></div>
+    <input type="text" id="username" placeholder="用户名 (admin)" autocomplete="username">
+    <input type="password" id="password" placeholder="密码 (admin123)" autocomplete="current-password">
+    <button onclick="doLogin()">登 录</button>
+  </div>
+</div>
+
+<div id="mainView" class="app" style="display:none">
+  <header>
+    <div>
+      <h1>🎣 Webhook Service Dashboard</h1>
+      <span style="font-size:12px;color:#64748b"><span class="live-dot"></span>实时事件流已连接</span>
+    </div>
+    <div class="user-info">
+      <span id="currentUser" style="color:#94a3b8;font-size:13px"></span>
+      <button onclick="logout()" style="padding:6px 12px;background:#ef4444;border:none;border-radius:6px;color:white;cursor:pointer">退出</button>
+    </div>
+  </header>
+
+  <div class="stats-grid">
+    <div class="stat-card"><div class="label">事件总数</div><div class="value" id="statTotal">0</div><div class="sub">所有已接收事件</div></div>
+    <div class="stat-card green"><div class="label">成功投递</div><div class="value" id="statDelivered">0</div><div class="sub">已送达订阅者</div></div>
+    <div class="stat-card yellow"><div class="label">队列中</div><div class="value" id="statQueue">0</div><div class="sub">等待或重试中</div></div>
+    <div class="stat-card red"><div class="label">死信</div><div class="value" id="statDead">0</div><div class="sub">超过最大重试</div></div>
+    <div class="stat-card"><div class="label">成功率</div><div class="value" id="statSuccessRate">0%</div><div class="sub">最近 2 小时</div></div>
+  </div>
+
+  <div class="chart-container">
+    <div class="chart-title">📊 每分钟事件趋势 (最近 60 分钟)</div>
+    <div class="chart" id="rateChart"></div>
+    <div class="chart-labels" id="rateChartLabels"></div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" onclick="switchTab('events')">📋 事件管理</button>
+    <button class="tab" onclick="switchTab('subscribers')">📡 订阅管理</button>
+    <button class="tab" onclick="switchTab('sources')">🔌 接入源</button>
+    <button class="tab" onclick="switchTab('audit')">📝 审计日志</button>
+  </div>
+
+  <div id="panelEvents" class="panel">
+    <div class="filters">
+      <input type="text" id="filterSearch" placeholder="搜索 ID / 类型 / payload..." onkeyup="if(event.key==='Enter')loadEvents()">
+      <select id="filterSource"><option value="">全部来源</option></select>
+      <select id="filterStatus">
+        <option value="">全部状态</option>
+        <option value="received">Received</option>
+        <option value="processing">Processing</option>
+        <option value="delivered">Delivered</option>
+        <option value="failed">Failed</option>
+        <option value="dead">Dead</option>
+      </select>
+      <input type="text" id="filterEventType" placeholder="事件类型...">
+      <button onclick="loadEvents()">🔍 搜索</button>
+      <button class="secondary" onclick="resetFilters()">重置</button>
+      <button class="danger" onclick="retryAllDead()">🔄 重试全部死信</button>
+    </div>
+    <div class="scroll-list">
+      <table>
+        <thead><tr>
+          <th>ID</th><th>来源</th><th>类型</th><th>状态</th>
+          <th>重试</th><th>创建时间</th><th>操作</th>
+        </tr></thead>
+        <tbody id="eventsTbody"></tbody>
+      </table>
+    </div>
+    <div class="pagination" id="eventsPagination"></div>
+  </div>
+
+  <div id="panelSubscribers" class="panel" style="display:none">
+    <div class="filters">
+      <button onclick="openSubscriberModal()">➕ 新增订阅</button>
+    </div>
+    <table>
+      <thead><tr>
+        <th>ID</th><th>名称</th><th>来源</th><th>事件类型</th>
+        <th>目标 URL</th><th>投递模式</th><th>状态</th><th>操作</th>
+      </tr></thead>
+      <tbody id="subscribersTbody"></tbody>
+    </table>
+  </div>
+
+  <div id="panelSources" class="panel" style="display:none">
+    <table>
+      <thead><tr>
+        <th>名称</th><th>签名头</th><th>密钥</th><th>持久化</th>
+        <th>IP 白名单</th><th>状态</th>
+      </tr></thead>
+      <tbody id="sourcesTbody"></tbody>
+    </table>
+  </div>
+
+  <div id="panelAudit" class="panel" style="display:none">
+    <div class="scroll-list">
+      <table>
+        <thead><tr>
+          <th>时间</th><th>用户</th><th>操作</th><th>资源</th>
+          <th>资源 ID</th><th>客户端 IP</th>
+        </tr></thead>
+        <tbody id="auditTbody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="eventModal">
+  <div class="modal">
+    <button class="close-btn" onclick="closeModal('eventModal')">&times;</button>
+    <h3>📋 事件详情</h3>
+    <div id="eventDetail"></div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="subscriberModal">
+  <div class="modal">
+    <button class="close-btn" onclick="closeModal('subscriberModal')">&times;</button>
+    <h3 id="subscriberModalTitle">➕ 新增订阅</h3>
+    <div class="form-row">
+      <div class="form-group"><label>ID (可留空自动生成)</label><input type="text" id="subId"></div>
+      <div class="form-group"><label>名称</label><input type="text" id="subName"></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>来源 source</label>
+        <select id="subSource">
+          <option value="*">所有来源</option>
+          <option value="github">github</option>
+          <option value="stripe">stripe</option>
+          <option value="generic">generic</option>
+        </select>
+      </div>
+      <div class="form-group"><label>事件类型 (* = 所有)</label><input type="text" id="subEventType" value="*"></div>
+    </div>
+    <div class="form-group"><label>目标 URL</label><input type="text" id="subUrl" placeholder="https://example.com/webhook"></div>
+    <div class="form-row">
+      <div class="form-group"><label>JSONPath 过滤 (可选)</label><input type="text" id="subJsonpath" placeholder="$.data.enabled"></div>
+      <div class="form-group"><label>超时 (ms)</label><input type="number" id="subTimeout" value="10000"></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>投递模式</label>
+        <select id="subMode">
+          <option value="at-least-once">At Least Once (失败重试)</option>
+          <option value="at-most-once">At Most Once (只试一次)</option>
+        </select>
+      </div>
+      <div class="form-group"><label>状态</label>
+        <select id="subEnabled">
+          <option value="true">启用</option>
+          <option value="false">禁用</option>
+        </select>
+      </div>
+    </div>
+    <div style="display:flex;gap:12px;justify-content:flex-end;margin-top:16px">
+      <button class="btn secondary" onclick="closeModal('subscriberModal')" style="padding:10px 20px;background:#334155;border:none;border-radius:6px;color:white;cursor:pointer">取消</button>
+      <button onclick="saveSubscriber()" style="padding:10px 24px;background:#3b82f6;border:none;border-radius:6px;color:white;cursor:pointer;font-weight:600">保存</button>
+    </div>
+  </div>
+</div>
+
+<script>
+let token = localStorage.getItem('jwt_token');
+let currentUser = localStorage.getItem('current_user');
+let currentTab = 'events';
+let currentPage = 0;
+const pageSize = 20;
+let editingSubscriberId = null;
+let eventSource = null;
+
+function apiHeaders() {
+  return {
+    'Content-Type': 'application/json',
+    'Authorization': 'Bearer ' + token
+  };
+}
+
+async function apiCall(path, options = {}) {
+  const res = await fetch(path, {
+    ...options,
+    headers: { ...apiHeaders(), ...(options.headers || {}) }
+  });
+  if (res.status === 401) {
+    logout();
+    throw new Error('未授权');
+  }
+  return res;
+}
+
+function showToast(msg, type = 'info') {
+  const t = document.createElement('div');
+  t.className = 'toast ' + type;
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3000);
+}
+
+async function doLogin() {
+  const u = document.getElementById('username').value;
+  const p = document.getElementById('password').value;
+  const res = await fetch('/api/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: u, password: p })
+  });
+  const data = await res.json();
+  if (res.ok) {
+    token = data.token;
+    currentUser = data.username;
+    localStorage.setItem('jwt_token', token);
+    localStorage.setItem('current_user', currentUser);
+    showApp();
+  } else {
+    document.getElementById('loginError').textContent = data.error || '登录失败';
+  }
+}
+
+function logout() {
+  localStorage.removeItem('jwt_token');
+  localStorage.removeItem('current_user');
+  token = null;
+  if (eventSource) {
+    eventSource.close();
+    eventSource = null;
+  }
+  document.getElementById('loginView').style.display = 'block';
+  document.getElementById('mainView').style.display = 'none';
+}
+
+function showApp() {
+  document.getElementById('loginView').style.display = 'none';
+  document.getElementById('mainView').style.display = 'block';
+  document.getElementById('currentUser').textContent = '👤 ' + currentUser;
+  initSSE();
+  loadAll();
+}
+
+function initSSE() {
+  if (eventSource) eventSource.close();
+  eventSource = new EventSource('/api/events/stream');
+  eventSource.onmessage = (e) => {
+    try {
+      const data = JSON.parse(e.data);
+      if (data.type === 'stats.updated') {
+        updateStats(data.data);
+      } else if (data.type === 'event.created' || data.type === 'event.updated') {
+        if (currentTab === 'events') loadEvents();
+      }
+    } catch (_) {}
+  };
+  eventSource.onerror = () => {
+    setTimeout(initSSE, 3000);
+  };
+}
+
+function loadAll() {
+  loadEvents();
+  loadSources();
+  loadSubscribers();
+  loadStats();
+  if (currentTab === 'audit') loadAuditLogs();
+}
+
+async function loadStats() {
+  const res = await apiCall('/api/stats');
+  if (res.ok) updateStats(await res.json());
+}
+
+function updateStats(stats) {
+  document.getElementById('statTotal').textContent = stats.total_events || 0;
+  document.getElementById('statDelivered').textContent = stats.delivered_events || 0;
+  document.getElementById('statQueue').textContent = stats.queue_length || 0;
+  document.getElementById('statDead').textContent = stats.dead_events || 0;
+  document.getElementById('statSuccessRate').textContent = (stats.success_rate || 0).toFixed(1) + '%';
+  renderRateChart(stats.per_minute || {});
+}
+
+function renderRateChart(perMinute) {
+  const now = new Date();
+  const buckets = [];
+  for (let i = 59; i >= 0; i--) {
+    const d = new Date(now.getTime() - i * 60000);
+    const key = d.toISOString().slice(0, 16).replace('T', ' ');
+    const bucket = perMinute[key] || { Total: 0, Delivered: 0, Failed: 0 };
+    buckets.push({ key, time: d, bucket });
+  }
+  const maxVal = Math.max(...buckets.map(b => b.bucket.Total || 0), 1);
+  const chart = document.getElementById('rateChart');
+  const labels = document.getElementById('rateChartLabels');
+  chart.innerHTML = '';
+  labels.innerHTML = '';
+  buckets.forEach((b, i) => {
+    const height = ((b.bucket.Total || 0) / maxVal) * 100;
+    const cls = b.bucket.Failed > b.bucket.Delivered ? 'failed' : (b.bucket.Total > 0 ? 'success' : '');
+    const bar = document.createElement('div');
+    bar.className = 'chart-bar ' + cls;
+    bar.style.height = Math.max(height, 1) + '%';
+    bar.title = `${b.key}\n总数: ${b.bucket.Total || 0}\n成功: ${b.bucket.Delivered || 0}\n失败: ${b.bucket.Failed || 0}`;
+    chart.appendChild(bar);
+    if (i % 10 === 0) {
+      const lbl = document.createElement('div');
+      lbl.className = 'chart-label';
+      lbl.textContent = b.time.getHours().toString().padStart(2,'0') + ':' + b.time.getMinutes().toString().padStart(2,'0');
+      for (let j = 0; j < 9; j++) labels.appendChild(document.createElement('div')).className = 'chart-label';
+      labels.appendChild(lbl);
+    }
+  });
+}
+
+async function loadEvents() {
+  const params = new URLSearchParams({
+    offset: currentPage * pageSize,
+    limit: pageSize,
+    source: document.getElementById('filterSource').value,
+    status: document.getElementById('filterStatus').value,
+    event_type: document.getElementById('filterEventType').value,
+    search: document.getElementById('filterSearch').value
+  });
+  const res = await apiCall('/api/events?' + params);
+  if (!res.ok) return;
+  const data = await res.json();
+  const tbody = document.getElementById('eventsTbody');
+  if (!data.items || data.items.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7" class="empty">暂无事件数据</td></tr>';
+  } else {
+    tbody.innerHTML = data.items.map(e => `
+      <tr onclick="showEventDetail('${e.id}')">
+        <td class="id-text">${e.id.slice(0,13)}...</td>
+        <td>${escapeHtml(e.source)}</td>
+        <td>${escapeHtml(e.event_type)}</td>
+        <td><span class="badge ${e.status}">${e.status}</span></td>
+        <td>${e.retry_count || 0}</td>
+        <td style="font-size:11px;color:#94a3b8">${formatTime(e.created_at)}</td>
+        <td class="actions" onclick="event.stopPropagation()">
+          ${e.status === 'dead' || e.status === 'failed' ? `<button class="btn-retry" onclick="retryEvent('${e.id}')">重试</button>` : ''}
+          <button class="btn-edit" onclick="showEventDetail('${e.id}')">详情</button>
+        </td>
+      </tr>
+    `).join('');
+  }
+  renderPagination(data.total);
+}
+
+function renderPagination(total) {
+  const pages = Math.ceil(total / pageSize);
+  const el = document.getElementById('eventsPagination');
+  if (pages <= 1) { el.innerHTML = ''; return; }
+  let html = `<button ${currentPage === 0 ? 'disabled' : ''} onclick="gotoPage(${currentPage-1})">上一页</button>`;
+  const start = Math.max(0, currentPage - 2);
+  const end = Math.min(pages, start + 5);
+  for (let i = start; i < end; i++) {
+    html += `<button class="${i === currentPage ? 'active' : ''}" onclick="gotoPage(${i})">${i+1}</button>`;
+  }
+  html += `<button ${currentPage >= pages - 1 ? 'disabled' : ''} onclick="gotoPage(${currentPage+1})">下一页</button>`;
+  el.innerHTML = html;
+}
+
+function gotoPage(p) { currentPage = p; loadEvents(); }
+
+function resetFilters() {
+  document.getElementById('filterSearch').value = '';
+  document.getElementById('filterSource').value = '';
+  document.getElementById('filterStatus').value = '';
+  document.getElementById('filterEventType').value = '';
+  currentPage = 0;
+  loadEvents();
+}
+
+async function showEventDetail(id) {
+  const res = await apiCall('/api/events/' + id);
+  if (!res.ok) return;
+  const e = await res.json();
+  let payloadStr;
+  try { payloadStr = JSON.stringify(JSON.parse(e.payload), null, 2); }
+  catch { payloadStr = e.payload; }
+  let logHtml = '';
+  if (e.delivery_log && e.delivery_log.length > 0) {
+    logHtml = '<div class="delivery-log"><h4>投递日志:</h4>' + e.delivery_log.map(l => `
+      <div class="delivery-entry ${l.success ? 'success' : 'failed'}">
+        <strong>${formatTime(l.timestamp)}</strong> | 
+        Sub: ${escapeHtml(l.subscriber)} | 
+        URL: ${escapeHtml(l.url)} | 
+        Status: ${l.status_code} | 
+        ${l.duration_ms}ms
+        ${l.error ? '<br><span style="color:#ef4444">Error: ' + escapeHtml(l.error) + '</span>' : ''}
+      </div>
+    `).join('') + '</div>';
+  }
+  document.getElementById('eventDetail').innerHTML = `
+    <div class="detail-row"><div class="k">Event ID</div><div class="v id-text">${e.id}</div></div>
+    <div class="detail-row"><div class="k">来源</div><div class="v">${escapeHtml(e.source)}</div></div>
+    <div class="detail-row"><div class="k">事件类型</div><div class="v">${escapeHtml(e.event_type)}</div></div>
+    <div class="detail-row"><div class="k">状态</div><div class="v"><span class="badge ${e.status}">${e.status}</span></div></div>
+    <div class="detail-row"><div class="k">持久化</div><div class="v">${e.durable ? '是' : '否'}</div></div>
+    <div class="detail-row"><div class="k">重试次数</div><div class="v">${e.retry_count || 0}</div></div>
+    <div class="detail-row"><div class="k">客户端 IP</div><div class="v">${escapeHtml(e.client_ip || '')}</div></div>
+    <div class="detail-row"><div class="k">投递模式</div><div class="v">${e.delivery_mode}</div></div>
+    <div class="detail-row"><div class="k">创建时间</div><div class="v">${formatTime(e.created_at)}</div></div>
+    <div class="detail-row"><div class="k">上次更新</div><div class="v">${formatTime(e.updated_at)}</div></div>
+    ${e.delivered_at ? `<div class="detail-row"><div class="k">投递完成</div><div class="v">${formatTime(e.delivered_at)}</div></div>` : ''}
+    ${e.failed_at ? `<div class="detail-row"><div class="k">失败时间</div><div class="v">${formatTime(e.failed_at)}</div></div>` : ''}
+    ${e.next_retry_at ? `<div class="detail-row"><div class="k">下次重试</div><div class="v">${formatTime(e.next_retry_at)}</div></div>` : ''}
+    ${e.last_error ? `<div class="detail-row"><div class="k">最后错误</div><div class="v" style="color:#ef4444">${escapeHtml(e.last_error)}</div></div>` : ''}
+    <div class="detail-row"><div class="k">请求头</div><div class="v"><pre>${escapeHtml(JSON.stringify(e.headers, null, 2))}</pre></div></div>
+    <div class="detail-row"><div class="k">Payload</div><div class="v"><pre>${escapeHtml(payloadStr)}</pre></div></div>
+    ${logHtml}
+  `;
+  openModal('eventModal');
+}
+
+async function retryEvent(id) {
+  const res = await apiCall('/api/events/retry/' + id, { method: 'POST' });
+  if (res.ok) {
+    showToast('已加入重试队列', 'success');
+    loadEvents();
+  } else {
+    showToast('重试失败', 'error');
+  }
+}
+
+async function retryAllDead() {
+  if (!confirm('确定要重试所有死信事件吗?')) return;
+  const res = await apiCall('/api/events/retry-dead-all', { method: 'POST' });
+  const data = await res.json();
+  showToast(`已重试 ${data.retried} 个死信事件`, 'success');
+  loadEvents();
+}
+
+async function loadSources() {
+  const res = await apiCall('/api/sources');
+  if (!res.ok) return;
+  const data = await res.json();
+  const sel = document.getElementById('filterSource');
+  sel.innerHTML = '<option value="">全部来源</option>';
+  data.items.forEach(s => {
+    sel.innerHTML += `<option value="${s.name}">${s.name}</option>`;
+  });
+  document.getElementById('sourcesTbody').innerHTML = data.items.map(s => `
+    <tr>
+      <td>${escapeHtml(s.name)}</td>
+      <td>${escapeHtml(s.sign_header)}</td>
+      <td>${s.has_secret ? '✅ 已配置' : '❌ 未配置'}</td>
+      <td>${s.durable ? '✅' : '❌'}</td>
+      <td>${s.ip_count} 个</td>
+      <td><span class="badge ${s.enabled ? 'enabled' : 'disabled'}">${s.enabled ? '启用' : '禁用'}</span></td>
+    </tr>
+  `).join('');
+}
+
+async function loadSubscribers() {
+  const res = await apiCall('/api/subscribers');
+  if (!res.ok) return;
+  const data = await res.json();
+  document.getElementById('subscribersTbody').innerHTML = (data.items || []).map(s => `
+    <tr>
+      <td class="id-text">${s.id.slice(0,13)}...</td>
+      <td>${escapeHtml(s.name)}</td>
+      <td>${escapeHtml(s.source)}</td>
+      <td>${escapeHtml(s.event_type)}</td>
+      <td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(s.url)}">${escapeHtml(s.url)}</td>
+      <td>${s.delivery_mode}</td>
+      <td><span class="badge ${s.enabled ? 'enabled' : 'disabled'}">${s.enabled ? '启用' : '禁用'}</span></td>
+      <td class="actions">
+        <button class="btn-edit" onclick="editSubscriber('${s.id}')">编辑</button>
+        <button class="btn-delete" onclick="deleteSubscriber('${s.id}')">删除</button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function openSubscriberModal() {
+  editingSubscriberId = null;
+  document.getElementById('subscriberModalTitle').textContent = '➕ 新增订阅';
+  ['subId','subName','subUrl','subJsonpath'].forEach(id => document.getElementById(id).value = '');
+  document.getElementById('subSource').value = '*';
+  document.getElementById('subEventType').value = '*';
+  document.getElementById('subTimeout').value = '10000';
+  document.getElementById('subMode').value = 'at-least-once';
+  document.getElementById('subEnabled').value = 'true';
+  openModal('subscriberModal');
+}
+
+async function editSubscriber(id) {
+  const res = await apiCall('/api/subscribers/' + id);
+  if (!res.ok) return;
+  const s = await res.json();
+  editingSubscriberId = id;
+  document.getElementById('subscriberModalTitle').textContent = '✏️ 编辑订阅';
+  document.getElementById('subId').value = s.id;
+  document.getElementById('subName').value = s.name;
+  document.getElementById('subSource').value = s.source;
+  document.getElementById('subEventType').value = s.event_type;
+  document.getElementById('subUrl').value = s.url;
+  document.getElementById('subJsonpath').value = s.jsonpath || '';
+  document.getElementById('subTimeout').value = s.timeout_ms;
+  document.getElementById('subMode').value = s.delivery_mode;
+  document.getElementById('subEnabled').value = String(s.enabled);
+  openModal('subscriberModal');
+}
+
+async function saveSubscriber() {
+  const sub = {
+    id: document.getElementById('subId').value,
+    name: document.getElementById('subName').value,
+    source: document.getElementById('subSource').value,
+    event_type: document.getElementById('subEventType').value,
+    url: document.getElementById('subUrl').value,
+    jsonpath: document.getElementById('subJsonpath').value,
+    timeout_ms: parseInt(document.getElementById('subTimeout').value) || 10000,
+    delivery_mode: document.getElementById('subMode').value,
+    enabled: document.getElementById('subEnabled').value === 'true'
+  };
+  if (!sub.name || !sub.url) {
+    showToast('名称和 URL 必填', 'error');
+    return;
+  }
+  let res;
+  if (editingSubscriberId) {
+    res = await apiCall('/api/subscribers/' + editingSubscriberId, {
+      method: 'PUT', body: JSON.stringify(sub)
+    });
+  } else {
+    res = await apiCall('/api/subscribers', {
+      method: 'POST', body: JSON.stringify(sub)
+    });
+  }
+  if (res.ok) {
+    showToast(editingSubscriberId ? '订阅已更新' : '订阅已创建', 'success');
+    closeModal('subscriberModal');
+    loadSubscribers();
+  } else {
+    const err = await res.json();
+    showToast(err.error || '保存失败', 'error');
+  }
+}
+
+async function deleteSubscriber(id) {
+  if (!confirm('确定删除此订阅?')) return;
+  const res = await apiCall('/api/subscribers/' + id, { method: 'DELETE' });
+  if (res.ok) {
+    showToast('订阅已删除', 'success');
+    loadSubscribers();
+  }
+}
+
+async function loadAuditLogs() {
+  const res = await apiCall('/api/audit-logs');
+  if (!res.ok) return;
+  const data = await res.json();
+  document.getElementById('auditTbody').innerHTML = (data.items || []).reverse().map(a => `
+    <tr>
+      <td style="font-size:11px;color:#94a3b8">${formatTime(a.timestamp)}</td>
+      <td>${escapeHtml(a.user)}</td>
+      <td>${escapeHtml(a.action)}</td>
+      <td>${escapeHtml(a.resource)}</td>
+      <td class="id-text">${escapeHtml(a.resource_id || '-')}</td>
+      <td>${escapeHtml(a.client_ip || '-')}</td>
+    </tr>
+  `).join('');
+}
+
+function switchTab(tab) {
+  currentTab = tab;
+  currentPage = 0;
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  event.target.classList.add('active');
+  ['Events', 'Subscribers', 'Sources', 'Audit'].forEach(name => {
+    document.getElementById('panel' + name).style.display = name.toLowerCase() === tab ? 'block' : 'none';
+  });
+  if (tab === 'events') loadEvents();
+  if (tab === 'subscribers') loadSubscribers();
+  if (tab === 'sources') loadSources();
+  if (tab === 'audit') loadAuditLogs();
+}
+
+function openModal(id) { document.getElementById(id).classList.add('active'); }
+function closeModal(id) { document.getElementById(id).classList.remove('active'); }
+
+function formatTime(t) {
+  if (!t) return '-';
+  const d = new Date(t);
+  return d.toLocaleString('zh-CN', { hour12: false });
+}
+
+function escapeHtml(s) {
+  if (!s) return '';
+  return String(s).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  if (token && currentUser) {
+    showApp();
+  } else {
+    document.getElementById('loginView').style.display = 'block';
+  }
+  document.getElementById('password').addEventListener('keypress', e => {
+    if (e.key === 'Enter') doLogin();
+  });
+});
+</script>
+</body>
+</html>
